@@ -1,5 +1,7 @@
 # NovaMarket Payment Service
 
+![Java 17](https://img.shields.io/badge/Java-17-ED8B00?logo=openjdk&logoColor=white) ![Spring Boot 4](https://img.shields.io/badge/Spring-Boot-4-6DB33F?logo=springboot&logoColor=white) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-4169E1?logo=postgresql&logoColor=white) ![Flyway](https://img.shields.io/badge/Flyway-CC0200?logo=flyway&logoColor=white) ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-FF6600?logo=rabbitmq&logoColor=white) ![Stripe](https://img.shields.io/badge/Stripe-635BFF?logo=stripe&logoColor=white)
+
 Payment orchestration and provider integration for NovaMarket. Built with Java 17, Spring Boot 4.1.1, Spring MVC, Spring Data JPA, PostgreSQL, Flyway, RabbitMQ, and Stripe Java SDK.
 
 ## Responsibilities
