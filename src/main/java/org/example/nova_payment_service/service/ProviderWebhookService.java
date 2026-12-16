@@ -18,12 +18,15 @@ import java.util.HexFormat;
 public class ProviderWebhookService {
     private final ProviderWebhookRepository repository;
     private final String mvolaCallbackToken;
+    private final OrderStatusCallbackService callbackService;
 
     public ProviderWebhookService(
             ProviderWebhookRepository repository,
+            OrderStatusCallbackService callbackService,
             @Value("${payments.webhooks.mvola-token:}") String mvolaCallbackToken
     ) {
         this.repository = repository;
+        this.callbackService = callbackService;
         this.mvolaCallbackToken = mvolaCallbackToken;
     }
 
@@ -35,12 +38,13 @@ public class ProviderWebhookService {
                 request.transactionReference(),
                 request.serverCorrelationId()
         );
-        if (updated == 1) return new ProviderWebhookResponse(targetStatus, false);
-
         ProviderWebhookRepository.ProviderPaymentState state = repository.findStateByProviderReference(
                         "mvola", request.serverCorrelationId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MVola transaction not found"));
-        if (targetStatus.equals(state.getStatus())) return new ProviderWebhookResponse(state.getStatus(), true);
+        if (updated == 1 || targetStatus.equals(state.getStatus())) {
+            callbackService.deliverPendingStatus(state.getId());
+            return new ProviderWebhookResponse(state.getStatus(), updated == 0);
+        }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "Transaction already has a different final status");
     }
 
@@ -52,11 +56,12 @@ public class ProviderWebhookService {
         };
         String tokenHash = sha256(request.notif_token());
         int updated = repository.completeOrangeMoneyPayment(targetStatus, request.txnid(), tokenHash);
-        if (updated == 1) return new ProviderWebhookResponse(targetStatus, false);
-
         ProviderWebhookRepository.ProviderPaymentState state = repository.findStateByNotificationTokenHash(tokenHash)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Orange Money notification token not found"));
-        if (targetStatus.equals(state.getStatus())) return new ProviderWebhookResponse(state.getStatus(), true);
+        if (updated == 1 || targetStatus.equals(state.getStatus())) {
+            callbackService.deliverPendingStatus(state.getId());
+            return new ProviderWebhookResponse(state.getStatus(), updated == 0);
+        }
         throw new ResponseStatusException(HttpStatus.CONFLICT, "Transaction already has a different final status");
     }
 

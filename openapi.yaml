@@ -15,9 +15,47 @@ tags:
     description: Seller balance, payout destinations, and payout history
   - name: Admin payments
     description: Platform payment reporting and transaction refunds
+  - name: Internal checkout
+    description: Authenticated order-service payment initiation
   - name: System
     description: Common service health and monitoring endpoints
 paths:
+  /internal/orders/{orderId}/payments:
+    post:
+      tags: [Internal checkout]
+      operationId: initiateOrderPayment
+      summary: Initiate one payment for an order
+      description: |
+        Requires `X-Internal-Service-Token`.         Repeated requests for an order return its existing transaction
+        and never initiate another provider charge. The saved payment method must belong to `buyerId`, be
+        verified, and match `paymentMethod`. The saved phone number is authoritative; a supplied
+        `paymentPhoneNumber` must match it. Provider notification URLs and the order status callback
+        destination are configured on the payment service.
+      parameters:
+        - name: orderId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Internal-Service-Token
+          in: header
+          required: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/OrderPaymentRequest' }
+      responses:
+        '200':
+          description: Existing or newly initiated order payment
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/OrderPaymentResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: Internal service token is invalid }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { description: Order already has a different payment transaction }
+        '503': { description: Internal service authentication is not configured }
   /api/buyer/payment-methods:
     get:
       tags: [Buyer payment methods]
@@ -343,6 +381,31 @@ paths:
               schema: { $ref: '#/components/schemas/ProviderWebhookResponse' }
         '404': { description: Unknown notification token }
         '409': { description: Transaction already has a different final status }
+  /webhooks/stripe:
+    post:
+      tags: [Provider callbacks]
+      operationId: receiveStripePaymentWebhook
+      summary: Receive a signed Stripe PaymentIntent event
+      parameters:
+        - name: Stripe-Signature
+         in: header
+         required: true
+         schema: { type: string }
+      requestBody:
+        required: true
+        content:
+         application/json:
+           schema: { type: object, additionalProperties: true }
+      responses:
+        '200':
+         description: Event applied, recognized as a duplicate, or unrelated
+         content:
+           application/json:
+             schema: { $ref: '#/components/schemas/ProviderWebhookResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { description: Invalid Stripe webhook signature }
+        '404': { description: No matching Stripe transaction }
+        '409': { description: Transaction already has a different final status }
   /health:
     get:
       tags: [System]
@@ -390,6 +453,38 @@ paths:
               schema: { type: string }
 components:
   schemas:
+    OrderPaymentRequest:
+      type: object
+      required: [buyerId, sellerId, amount, paymentMethod, paymentMethodId, idempotencyKey]
+      properties:
+        buyerId: { type: string, format: uuid }
+        sellerId: { type: string, format: uuid }
+        amount: { type: number, minimum: 0.0001, maximum: 999999999999999.9999 }
+        paymentMethod: { type: string, enum: [mvola, orange_money, card] }
+        paymentMethodId: { type: string, format: uuid }
+        paymentPhoneNumber:
+          type: string
+          maxLength: 30
+          description: If provided, must match the verified saved payment method phone.
+        idempotencyKey: { type: string, maxLength: 255 }
+    OrderPaymentResponse:
+      type: object
+      required: [status, transactionId]
+      properties:
+        status: { type: string, enum: [completed, pending, failed] }
+        transactionId: { type: string, format: uuid }
+        providerReference: { type: string }
+        actionUrl: { type: string, format: uri }
+        clientSecret: { type: string, description: Stripe PaymentIntent client secret when action is required }
+    OrderPaymentStatusCallback:
+      type: object
+      required: [orderId, buyerId, status, transactionId]
+      properties:
+        orderId: { type: string, format: uuid }
+        buyerId: { type: string, format: uuid }
+        status: { type: string, enum: [completed, pending, failed] }
+        transactionId: { type: string, format: uuid }
+        providerReference: { type: string }
     HealthResponse:
       type: object
       required: [status]
@@ -542,7 +637,7 @@ components:
       type: object
       required: [status, duplicate]
       properties:
-        status: { type: string, enum: [completed, failed] }
+        status: { type: string, enum: [completed, failed, ignored] }
         duplicate: { type: boolean }
 
     PaymentsSummary:

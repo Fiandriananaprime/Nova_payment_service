@@ -41,10 +41,23 @@
       name: Nova_payment_service
       version: 1.0.0
 
-  # MVola callback
+  internal:
+    service-token: ${INTERNAL_SERVICE_TOKEN:}
+
   payments:
+    order-callback:
+      base-url: ${ORDER_SERVICE_BASE_URL:}
+      retry-delay-ms: ${ORDER_STATUS_CALLBACK_RETRY_DELAY_MS:5000}
+    providers:
+      mvola:
+        callback-url: ${MVOLA_CALLBACK_URL:}
+      orange-money:
+        notification-url: ${ORANGE_MONEY_NOTIFICATION_URL:}
+        return-url: ${ORANGE_MONEY_RETURN_URL:}
+        cancel-url: ${ORANGE_MONEY_CANCEL_URL:}
     webhooks:
       mvola-token: ${MVOLA_CALLBACK_TOKEN:}
+      stripe-secret: ${STRIPE_WEBHOOK_SECRET:}
 
   # SMS service
   sms:
