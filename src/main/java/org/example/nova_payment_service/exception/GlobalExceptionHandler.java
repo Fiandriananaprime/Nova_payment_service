@@ -32,4 +32,24 @@ public class GlobalExceptionHandler {
     public ResponseEntity<String> handlerAccessDenied(AccessDenied e){
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(e.getMessage());
     }
+
+    @ExceptionHandler
+    public ResponseEntity<String> handlerPaymentMethodNotHandled(PaymentMethodNotHandled e){
+        return ResponseEntity.status(HttpStatus.BAD_REQUEST).body(e.getMessage());
+    }
+
+    @ExceptionHandler
+    public ResponseEntity<String> handlerConflict(ConflictException e){
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(e.getMessage());
+    }
+
+    @ExceptionHandler
+    public ResponseEntity<String> handlerBalanceException(BalanceNotFound e){
+        return ResponseEntity.status(HttpStatus.NOT_FOUND).body(e.getMessage());
+    }
+
+    @ExceptionHandler
+    public ResponseEntity<String> handlerBalanceException(BalanceException e){
+        return ResponseEntity.status(HttpStatus.UNPROCESSABLE_CONTENT).body(e.getMessage());
+    }
 }

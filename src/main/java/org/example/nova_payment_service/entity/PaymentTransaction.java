@@ -10,6 +10,8 @@ import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Getter;
 import lombok.Setter;
+import org.example.nova_payment_service.dto.PaymentTransactionMethod;
+import org.example.nova_payment_service.dto.PaymentTransactionStatus;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
@@ -67,6 +69,21 @@ public class PaymentTransaction {
 
     @Column(name = "failure_reason")
     private String failureReason;
+
+    @JdbcTypeCode(SqlTypes.CHAR)
+    @Column(name = "checkout_request_hash", length = 64)
+    private String checkoutRequestHash;
+
+    @Column(name = "provider_action_url", columnDefinition = "text")
+    private String providerActionUrl;
+
+    @Enumerated(EnumType.STRING)
+    @JdbcTypeCode(SqlTypes.NAMED_ENUM)
+    @Column(name = "order_callback_delivered_status", columnDefinition = "transaction_status")
+    private PaymentTransactionStatus orderCallbackDeliveredStatus;
+
+    @Column(name = "seller_balance_settled_at")
+    private Instant sellerBalanceSettledAt;
 
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
