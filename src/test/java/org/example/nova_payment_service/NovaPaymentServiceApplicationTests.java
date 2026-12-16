@@ -13,7 +13,9 @@ import org.springframework.boot.test.context.SpringBootTest;
         "internal.service-token=test-internal-service-token-with-more-than-32-characters",
         "security.otp-secret=test-otp-secret-with-more-than-32-characters",
         "security.payout-encryption-key=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
-        "ORANGE_BASIC_AUTH=Basic dGVzdA=="
+        "ORANGE_BASIC_AUTH=Basic dGVzdA==",
+        "SMS_WEBHOOK_URL=http://localhost:4010",
+        "SMS_API_KEY=test-sms-api-key"
 })
 class NovaPaymentServiceApplicationTests {
 
