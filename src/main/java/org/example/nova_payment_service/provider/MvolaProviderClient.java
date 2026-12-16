@@ -36,7 +36,7 @@ public class MvolaProviderClient {
     private final boolean production;
     private volatile CachedToken cachedToken;
 
-    public MvolaProviderClient(RestClient.Builder builder, Environment environment) {
+    public MvolaProviderClient(Environment environment) {
         this.production = environment.acceptsProfiles(Profiles.of("prod"))
                 || "production".equalsIgnoreCase(environment.getProperty("NODE_ENV", ""));
         String configuredBaseUrl = environment.getProperty("MVOLA_BASE_URL", "").trim();
@@ -44,8 +44,8 @@ public class MvolaProviderClient {
                 ? (production ? "" : "http://localhost:4010")
                 : trimTrailingSlash(configuredBaseUrl);
         String clientBaseUrl = baseUrl.isBlank() ? "http://localhost:4010" : baseUrl;
-        this.tokenClient = builder.clone().baseUrl(clientBaseUrl).build();
-        this.apiClient = builder.clone().baseUrl(clientBaseUrl).build();
+        this.tokenClient = RestClient.builder().baseUrl(clientBaseUrl).build();
+        this.apiClient = RestClient.builder().baseUrl(clientBaseUrl).build();
         this.clientKey = environment.getProperty("MVOLA_CLIENT_KEY", "").trim();
         this.clientSecret = environment.getProperty("MVOLA_CLIENT_SECRET", "").trim();
         this.merchantMsisdn = environment.getProperty("MVOLA_MERCHANT_MSISDN", "").trim();
