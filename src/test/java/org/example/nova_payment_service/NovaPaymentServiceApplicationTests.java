@@ -12,7 +12,8 @@ import org.springframework.boot.test.context.SpringBootTest;
         "spring.flyway.enabled=false",
         "internal.service-token=test-internal-service-token-with-more-than-32-characters",
         "security.otp-secret=test-otp-secret-with-more-than-32-characters",
-        "security.payout-encryption-key=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
+        "security.payout-encryption-key=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
+        "ORANGE_BASIC_AUTH=Basic dGVzdA=="
 })
 class NovaPaymentServiceApplicationTests {
 
