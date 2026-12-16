@@ -1,30 +1,21 @@
 package org.example.nova_payment_service.provider;
 
-import com.fasterxml.jackson.core.type.TypeReference;
-import com.fasterxml.jackson.databind.ObjectMapper;
-import okhttp3.OkHttpClient;
-import okhttp3.Response;
-import okhttp3.ResponseBody;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.util.LinkedMultiValueMap;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.client.RestClient;
-import org.wso2.client.api.ApiClient;
-import org.wso2.client.api.ApiException;
-import org.wso2.client.api.ApiResponse;
-import org.wso2.client.api.MVOLA_Merchant_Pay_API.DefaultApi;
-import org.wso2.client.model.MVOLA_Merchant_Pay_API.PostRequest;
-import org.wso2.client.model.MVOLA_Merchant_Pay_API.PostRequestDebitPartyInner;
+import org.springframework.web.client.RestClientResponseException;
 
-import java.io.IOException;
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -35,22 +26,29 @@ public class MvolaProviderClient {
     private static final String TOKEN_SCOPE = "EXT_INT_MVOLA_SCOPE";
 
     private final RestClient tokenClient;
-    private final ObjectMapper objectMapper;
+    private final RestClient apiClient;
     private final String baseUrl;
     private final String clientKey;
     private final String clientSecret;
     private final String merchantMsisdn;
     private final String partnerName;
     private final String userLanguage;
+    private final boolean production;
     private volatile CachedToken cachedToken;
 
-    public MvolaProviderClient(RestClient.Builder builder, ObjectMapper objectMapper, Environment environment) {
-        this.baseUrl = trimTrailingSlash(environment.getProperty("MVOLA_BASE_URL", "http://localhost:4010").trim());
-        this.tokenClient = builder.clone().baseUrl(baseUrl).build();
-        this.objectMapper = objectMapper;
-        this.clientKey = environment.getProperty("MVOLA_CLIENT_KEY", "local-test-key").trim();
-        this.clientSecret = environment.getProperty("MVOLA_CLIENT_SECRET", "local-test-secret").trim();
-        this.merchantMsisdn = environment.getProperty("MVOLA_MERCHANT_MSISDN", "0343500001").trim();
+    public MvolaProviderClient(RestClient.Builder builder, Environment environment) {
+        this.production = environment.acceptsProfiles(Profiles.of("prod"))
+                || "production".equalsIgnoreCase(environment.getProperty("NODE_ENV", ""));
+        String configuredBaseUrl = environment.getProperty("MVOLA_BASE_URL", "").trim();
+        this.baseUrl = configuredBaseUrl.isBlank()
+                ? (production ? "" : "http://localhost:4010")
+                : trimTrailingSlash(configuredBaseUrl);
+        String clientBaseUrl = baseUrl.isBlank() ? "http://localhost:4010" : baseUrl;
+        this.tokenClient = builder.clone().baseUrl(clientBaseUrl).build();
+        this.apiClient = builder.clone().baseUrl(clientBaseUrl).build();
+        this.clientKey = environment.getProperty("MVOLA_CLIENT_KEY", "").trim();
+        this.clientSecret = environment.getProperty("MVOLA_CLIENT_SECRET", "").trim();
+        this.merchantMsisdn = environment.getProperty("MVOLA_MERCHANT_MSISDN", "").trim();
         this.partnerName = environment.getProperty("MVOLA_PARTNER_NAME", "NovaMarket").trim();
         this.userLanguage = environment.getProperty("MVOLA_USER_LANGUAGE", "FR").trim().toUpperCase();
     }
@@ -58,17 +56,17 @@ public class MvolaProviderClient {
     public InitiationResponse initiatePayment(PaymentRequest request) {
         validatePaymentRequest(request);
 
-        PostRequest sdkRequest = new PostRequest()
-                .amount(request.amount().stripTrailingZeros().toPlainString())
-                .currency("Ar")
-                .descriptionText(request.description().trim())
-                .requestingOrganisationTransactionReference(request.transactionReference().trim())
-                .originalTransactionReference(request.transactionReference().trim())
-                .requestDate(Instant.now().toString())
-                .debitParty(List.of(party(request.customerMsisdn().trim())))
-                .creditParty(List.of(party(merchantMsisdn)));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("amount", request.amount().stripTrailingZeros().toPlainString());
+        body.put("currency", "Ar");
+        body.put("descriptionText", request.description().trim());
+        body.put("requestingOrganisationTransactionReference", request.transactionReference().trim());
+        body.put("originalTransactionReference", request.transactionReference().trim());
+        body.put("requestDate", Instant.now().toString());
+        body.put("debitParty", List.of(keyValue("msisdn", request.customerMsisdn().trim())));
+        body.put("creditParty", List.of(keyValue("msisdn", merchantMsisdn)));
 
-        List<PostRequestDebitPartyInner> metadata = new ArrayList<>();
+        List<Map<String, String>> metadata = new ArrayList<>();
         metadata.add(keyValue("partnerName", partnerName));
         if (request.metadata() != null) {
             request.metadata().stream()
@@ -76,93 +74,83 @@ public class MvolaProviderClient {
                     .map(item -> keyValue(item.key(), item.value()))
                     .forEach(metadata::add);
         }
-        sdkRequest.metadata(metadata);
+        body.put("metadata", metadata);
 
-        SdkResult result = executeSdk(api -> api.rootPostWithHttpInfo(
-                "1.0", UUID.randomUUID().toString(), "no-cache", sdkRequest,
-                null, null, null, null, "application/json", "UTF-8", blankToNull(request.callbackUrl())
-        ));
+        try {
+            RestClient.RequestBodySpec requestSpec = apiClient.post()
+                    .uri(API_PATH + "/")
+                    .headers(headers -> applyCommonHeaders(headers, accessToken()))
+                    .contentType(MediaType.APPLICATION_JSON);
+            String callbackUrl = blankToNull(request.callbackUrl());
+            if (callbackUrl != null) requestSpec.header("X-Callback-URL", callbackUrl);
 
-        Map<String, Object> body = result.body();
-        return new InitiationResponse(
-                stringValue(body, "status"),
-                stringValue(body, "serverCorrelationId"),
-                stringValue(body, "notificationMethod"),
-                result.statusCode()
-        );
+            Map<?, ?> response = requestSpec.body(body).retrieve().body(Map.class);
+            if (response == null) throw new IllegalStateException("MVola returned an empty initiation response");
+            return new InitiationResponse(
+                    stringValue(response, "status"),
+                    stringValue(response, "serverCorrelationId"),
+                    stringValue(response, "notificationMethod"),
+                    200
+            );
+        } catch (RestClientResponseException exception) {
+            throw providerException(exception);
+        }
     }
 
     public TransactionStatus getTransactionStatus(String serverCorrelationId) {
         requireText(serverCorrelationId, "serverCorrelationId");
-        SdkResult result = executeSdk(api -> api.statusServerCorrelationIdGetWithHttpInfo(
-                serverCorrelationId.trim(), "1.0", UUID.randomUUID().toString(),
-                "msisdn;" + merchantMsisdn, partnerName, "no-cache",
-                null, null, "application/json", "UTF-8"
-        ));
-
-        Map<String, Object> body = result.body();
-        return new TransactionStatus(
-                stringValue(body, "status"),
-                stringValue(body, "serverCorrelationId"),
-                stringValue(body, "notificationMethod"),
-                stringValue(body, "objectReference"),
-                result.statusCode()
-        );
+        validateConfiguration();
+        try {
+            Map<?, ?> response = apiClient.get()
+                    .uri(API_PATH + "/status/{id}", serverCorrelationId.trim())
+                    .headers(headers -> applyCommonHeaders(headers, accessToken()))
+                    .retrieve()
+                    .body(Map.class);
+            if (response == null) throw new IllegalStateException("MVola returned an empty transaction status");
+            return new TransactionStatus(
+                    stringValue(response, "status"),
+                    stringValue(response, "serverCorrelationId"),
+                    stringValue(response, "notificationMethod"),
+                    stringValue(response, "objectReference"),
+                    200
+            );
+        } catch (RestClientResponseException exception) {
+            throw providerException(exception);
+        }
     }
 
     public Map<String, Object> getTransactionDetails(String transactionReference) {
         requireText(transactionReference, "transactionReference");
-        return executeSdk(api -> api.transactionReferenceGetWithHttpInfo(
-                transactionReference.trim(), "1.0", UUID.randomUUID().toString(),
-                "msisdn;" + merchantMsisdn, "no-cache",
-                null, null, "application/json", "UTF-8"
-        )).body();
+        validateConfiguration();
+        try {
+            Map<?, ?> response = apiClient.get()
+                    .uri(API_PATH + "/{id}", transactionReference.trim())
+                    .headers(headers -> applyCommonHeaders(headers, accessToken()))
+                    .retrieve()
+                    .body(Map.class);
+            if (response == null) throw new IllegalStateException("MVola returned an empty transaction details response");
+            Map<String, Object> result = new LinkedHashMap<>();
+            response.forEach((key, value) -> result.put(String.valueOf(key), value));
+            return result;
+        } catch (RestClientResponseException exception) {
+            throw providerException(exception);
+        }
     }
 
-    private SdkResult executeSdk(SdkCall call) {
-        validateConfiguration();
-        ResponseCapture capture = new ResponseCapture();
-
-        OkHttpClient httpClient = new ApiClient().getHttpClient().newBuilder()
-                .addInterceptor(chain -> {
-                    okhttp3.Request request = chain.request().newBuilder()
-                            .header("UserLanguage", userLanguage)
-                            .header("UserAccountIdentifier", "msisdn;" + merchantMsisdn)
-                            .header("partnerName", partnerName)
-                            .build();
-                    Response response = chain.proceed(request);
-                    ResponseBody body = response.body();
-                    if (body != null) {
-                        capture.body = response.peekBody(1_048_576L).string();
-                    }
-                    return response;
-                })
-                .build();
-
-        ApiClient apiClient = new ApiClient().setHttpClient(httpClient);
-        apiClient.setAccessToken(accessToken());
-        DefaultApi api = new DefaultApi(apiClient);
-        api.setCustomBaseUrl(baseUrl + API_PATH);
-
-        try {
-            ApiResponse<Void> response = call.execute(api);
-            return new SdkResult(response.getStatusCode(), parseResponseBody(capture.body));
-        } catch (ApiException exception) {
-            String responseBody = exception.getResponseBody();
-            throw new MvolaProviderException(
-                    "MVola SDK request failed with HTTP " + exception.getCode()
-                            + (responseBody == null || responseBody.isBlank() ? "" : ": " + responseBody),
-                    exception.getCode(),
-                    exception
-            );
-        }
+    private void applyCommonHeaders(HttpHeaders headers, String token) {
+        headers.setBearerAuth(token);
+        headers.set("Version", "1.0");
+        headers.set("X-CorrelationID", UUID.randomUUID().toString());
+        headers.set("UserLanguage", userLanguage);
+        headers.set("UserAccountIdentifier", "msisdn;" + merchantMsisdn);
+        headers.set("partnerName", partnerName);
+        headers.setCacheControl("no-cache");
+        headers.set("Accept-Charset", "utf-8");
     }
 
     private synchronized String accessToken() {
         CachedToken current = cachedToken;
-        if (current != null && Instant.now().isBefore(current.expiresAt())) {
-            return current.value();
-        }
+        if (current != null && Instant.now().isBefore(current.expiresAt())) return current.value();
 
         MultiValueMap<String, String> form = new LinkedMultiValueMap<>();
         form.add("grant_type", "client_credentials");
@@ -171,32 +159,24 @@ public class MvolaProviderClient {
         String authorization = "Basic " + Base64.getEncoder()
                 .encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
 
-        Map<?, ?> response = tokenClient.post()
-                .uri("/token")
-                .header(HttpHeaders.AUTHORIZATION, authorization)
-                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
-                .body(form)
-                .retrieve()
-                .body(Map.class);
-
-        String token = response == null || response.get("access_token") == null
-                ? "" : String.valueOf(response.get("access_token"));
-        long expiresIn = numberValue(response == null ? null : response.get("expires_in"), 3600L);
-        if (token.isBlank()) {
-            throw new IllegalStateException("MVola token endpoint returned an empty access_token");
-        }
-        cachedToken = new CachedToken(token, Instant.now().plusSeconds(Math.max(1L, expiresIn - 60L)));
-        return token;
-    }
-
-    private Map<String, Object> parseResponseBody(String responseBody) {
-        if (responseBody == null || responseBody.isBlank()) {
-            throw new IllegalStateException("MVola SDK response did not contain the expected JSON body");
-        }
         try {
-            return objectMapper.readValue(responseBody, new TypeReference<>() {});
-        } catch (IOException exception) {
-            throw new IllegalStateException("Unable to parse MVola response JSON", exception);
+            Map<?, ?> response = tokenClient.post()
+                    .uri("/token")
+                    .header(HttpHeaders.AUTHORIZATION, authorization)
+                    .header(HttpHeaders.CACHE_CONTROL, "no-cache")
+                    .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                    .body(form)
+                    .retrieve()
+                    .body(Map.class);
+
+            String token = response == null || response.get("access_token") == null
+                    ? "" : String.valueOf(response.get("access_token"));
+            long expiresIn = numberValue(response == null ? null : response.get("expires_in"), 3600L);
+            if (token.isBlank()) throw new IllegalStateException("MVola token endpoint returned an empty access_token");
+            cachedToken = new CachedToken(token, Instant.now().plusSeconds(Math.max(1L, expiresIn - 60L)));
+            return token;
+        } catch (RestClientResponseException exception) {
+            throw providerException(exception);
         }
     }
 
@@ -212,23 +192,31 @@ public class MvolaProviderClient {
     }
 
     private void validateConfiguration() {
-        if (clientKey.isBlank() || clientSecret.isBlank() || merchantMsisdn.isBlank() || partnerName.isBlank()) {
-            throw new IllegalStateException("MVola client credentials, merchant MSISDN and partner name must be configured");
+        if (baseUrl.isBlank() || clientKey.isBlank() || clientSecret.isBlank()
+                || merchantMsisdn.isBlank() || partnerName.isBlank()) {
+            throw new IllegalStateException("MVola base URL, client credentials, merchant MSISDN and partner name must be configured");
+        }
+        if (production && !baseUrl.startsWith("https://")) {
+            throw new IllegalStateException("MVOLA_BASE_URL must use HTTPS in production");
         }
         if (!List.of("FR", "MG").contains(userLanguage)) {
             throw new IllegalStateException("MVOLA_USER_LANGUAGE must be FR or MG");
         }
     }
 
-    private static PostRequestDebitPartyInner party(String msisdn) {
-        return keyValue("msisdn", msisdn);
+    private static MvolaProviderException providerException(RestClientResponseException exception) {
+        return new MvolaProviderException(
+                "MVola API request failed with HTTP " + exception.getStatusCode().value(),
+                exception.getStatusCode().value(),
+                exception
+        );
     }
 
-    private static PostRequestDebitPartyInner keyValue(String key, String value) {
-        return new PostRequestDebitPartyInner().key(key).value(value);
+    private static Map<String, String> keyValue(String key, String value) {
+        return Map.of("key", key, "value", value);
     }
 
-    private static String stringValue(Map<String, Object> response, String key) {
+    private static String stringValue(Map<?, ?> response, String key) {
         Object value = response.get(key);
         return value == null ? "" : String.valueOf(value);
     }
@@ -256,11 +244,6 @@ public class MvolaProviderClient {
 
     private static void requireText(String value, String name) {
         if (value == null || value.isBlank()) throw new IllegalArgumentException(name + " is required");
-    }
-
-    @FunctionalInterface
-    private interface SdkCall {
-        ApiResponse<Void> execute(DefaultApi api) throws ApiException;
     }
 
     public record PaymentRequest(
@@ -297,9 +280,5 @@ public class MvolaProviderClient {
         }
     }
 
-    private record SdkResult(int statusCode, Map<String, Object> body) {}
     private record CachedToken(String value, Instant expiresAt) {}
-    private static final class ResponseCapture {
-        private String body;
-    }
 }
