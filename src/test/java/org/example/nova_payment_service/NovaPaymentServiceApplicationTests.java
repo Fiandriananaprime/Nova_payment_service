@@ -15,7 +15,12 @@ import org.springframework.boot.test.context.SpringBootTest;
         "security.payout-encryption-key=MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=",
         "ORANGE_BASIC_AUTH=Basic dGVzdA==",
         "SMS_WEBHOOK_URL=http://localhost:4010",
-        "SMS_API_KEY=test-sms-api-key"
+        "SMS_API_KEY=test-sms-api-key",
+        "spring.rabbitmq.host=localhost",
+        "spring.rabbitmq.port=5672",
+        "spring.rabbitmq.username=guest",
+        "spring.rabbitmq.password=guest",
+        "management.health.rabbit.enabled=false"
 })
 class NovaPaymentServiceApplicationTests {
 
