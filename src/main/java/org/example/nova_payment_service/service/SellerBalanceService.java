@@ -8,6 +8,7 @@ import org.example.nova_payment_service.exception.BalanceNotFound;
 
 import org.example.nova_payment_service.repository.SellerBalanceHistoryRepository;
 import org.example.nova_payment_service.repository.SellerBalanceRepository;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -20,10 +21,72 @@ import java.util.UUID;
 public class SellerBalanceService {
     private final SellerBalanceRepository repository;
     private final SellerBalanceHistoryRepository historyRepository;
+    private final JdbcTemplate jdbc;
 
     public SellerBalance createSellerBalance(UUID sellerId) {
         return repository.findBySellerId(sellerId)
                 .orElseGet(() -> repository.save(new SellerBalance(sellerId)));
+    }
+
+    @Transactional
+    public void creditSale(UUID transactionId, UUID sellerId, BigDecimal amount, BigDecimal commission) {
+        BigDecimal sellerEarnings = amount.subtract(commission);
+        ensureBalanceExists(sellerId);
+        BalanceAmounts current = lockBalance(sellerId);
+        int inserted = jdbc.update("""
+                INSERT INTO seller_balance_ledger (seller_id, source_type, source_id, amount, commission)
+                VALUES (?, 'sale', ?, ?, ?)
+                ON CONFLICT (source_type, source_id) DO NOTHING
+                """, sellerId, transactionId, sellerEarnings, commission);
+        if (inserted == 0) return;
+
+        SellerBalanceAllocation allocation = SellerBalanceAllocation.credit(
+                current.available(),
+                current.debt(),
+                sellerEarnings
+        );
+        jdbc.update("""
+                UPDATE seller_balances
+                SET available_amount = ?, debt_amount = ?
+                WHERE seller_id = ?
+                """, allocation.available(), allocation.debt(), sellerId);
+    }
+
+    @Transactional
+    public void debitRefund(
+            UUID refundId,
+            UUID transactionId,
+            UUID sellerId,
+            BigDecimal sellerShare,
+            BigDecimal commission
+    ) {
+        ensureBalanceExists(sellerId);
+        BalanceAmounts current = lockBalance(sellerId);
+        Long saleCount = jdbc.queryForObject("""
+                SELECT COUNT(*)
+                FROM seller_balance_ledger
+                WHERE source_type = 'sale' AND source_id = ?
+                """, Long.class, transactionId);
+        boolean sellerWasCredited = saleCount != null && saleCount > 0;
+        BigDecimal debitAmount = sellerWasCredited ? sellerShare : BigDecimal.ZERO;
+        BigDecimal reversedCommission = sellerWasCredited ? commission.negate() : BigDecimal.ZERO;
+        int inserted = jdbc.update("""
+                INSERT INTO seller_balance_ledger (seller_id, source_type, source_id, amount, commission)
+                VALUES (?, 'refund', ?, ?, ?)
+                ON CONFLICT (source_type, source_id) DO NOTHING
+                """, sellerId, refundId, debitAmount.negate(), reversedCommission);
+        if (inserted == 0 || !sellerWasCredited) return;
+
+        SellerBalanceAllocation allocation = SellerBalanceAllocation.refund(
+                current.available(),
+                current.debt(),
+                debitAmount
+        );
+        jdbc.update("""
+                UPDATE seller_balances
+                SET available_amount = ?, debt_amount = ?
+                WHERE seller_id = ?
+                """, allocation.available(), allocation.debt(), sellerId);
     }
 
     @Transactional
@@ -101,4 +164,25 @@ public class SellerBalanceService {
                 .build());
     }
 
+    private void ensureBalanceExists(UUID sellerId) {
+        jdbc.update("""
+                INSERT INTO seller_balances (seller_id)
+                VALUES (?)
+                ON CONFLICT (seller_id) DO NOTHING
+                """, sellerId);
+    }
+
+    private BalanceAmounts lockBalance(UUID sellerId) {
+        return jdbc.queryForObject("""
+                SELECT available_amount, debt_amount
+                FROM seller_balances
+                WHERE seller_id = ?
+                FOR UPDATE
+                """, (resultSet, rowNumber) -> new BalanceAmounts(
+                resultSet.getBigDecimal("available_amount"),
+                resultSet.getBigDecimal("debt_amount")
+        ), sellerId);
+    }
+
+    private record BalanceAmounts(BigDecimal available, BigDecimal debt) {}
 }

@@ -19,14 +19,17 @@ public class ProviderWebhookService {
     private final ProviderWebhookRepository repository;
     private final String mvolaCallbackToken;
     private final OrderStatusCallbackService callbackService;
+    private final PaymentSettlementService settlementService;
 
     public ProviderWebhookService(
             ProviderWebhookRepository repository,
             OrderStatusCallbackService callbackService,
+            PaymentSettlementService settlementService,
             @Value("${payments.webhooks.mvola-token:}") String mvolaCallbackToken
     ) {
         this.repository = repository;
         this.callbackService = callbackService;
+        this.settlementService = settlementService;
         this.mvolaCallbackToken = mvolaCallbackToken;
     }
 
@@ -42,6 +45,7 @@ public class ProviderWebhookService {
                         "mvola", request.serverCorrelationId())
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "MVola transaction not found"));
         if (updated == 1 || targetStatus.equals(state.getStatus())) {
+            if ("completed".equals(state.getStatus())) settlementService.settleCompletedTransaction(state.getId());
             callbackService.deliverPendingStatus(state.getId());
             return new ProviderWebhookResponse(state.getStatus(), updated == 0);
         }
@@ -59,6 +63,7 @@ public class ProviderWebhookService {
         ProviderWebhookRepository.ProviderPaymentState state = repository.findStateByNotificationTokenHash(tokenHash)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Orange Money notification token not found"));
         if (updated == 1 || targetStatus.equals(state.getStatus())) {
+            if ("completed".equals(state.getStatus())) settlementService.settleCompletedTransaction(state.getId());
             callbackService.deliverPendingStatus(state.getId());
             return new ProviderWebhookResponse(state.getStatus(), updated == 0);
         }

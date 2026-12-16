@@ -36,6 +36,9 @@ public class SellerBalance {
     @Column(name = "reserved_amount", nullable = false, precision = 19, scale = 4)
     private BigDecimal reservedAmount = BigDecimal.ZERO;
 
+    @Column(name = "debt_amount", nullable = false, precision = 19, scale = 4)
+    private BigDecimal debtAmount = BigDecimal.ZERO;
+
     @Column(name = "currency", nullable = false, length = 3)
     private String currency = "MGA";
 

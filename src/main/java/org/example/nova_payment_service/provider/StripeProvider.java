@@ -3,8 +3,10 @@ package org.example.nova_payment_service.provider;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.PaymentMethod;
+import com.stripe.model.Refund;
 import com.stripe.net.RequestOptions;
 import com.stripe.param.PaymentIntentCreateParams;
+import com.stripe.param.RefundCreateParams;
 import org.example.nova_payment_service.dto.CardDetails;
 import org.example.nova_payment_service.exception.InvalidPaymentMethod;
 import org.springframework.core.env.Environment;
@@ -77,6 +79,28 @@ public class StripeProvider {
             throw new IllegalArgumentException("paymentIntentId is required");
         }
         return PaymentIntent.retrieve(paymentIntentId, requestOptions(null));
+    }
+
+    public Refund refundPaymentIntent(
+            String paymentIntentId,
+            long amountMinorUnits,
+            String idempotencyKey
+    ) throws StripeException {
+        if (paymentIntentId == null || paymentIntentId.isBlank()) {
+            throw new IllegalArgumentException("paymentIntentId is required");
+        }
+        if (amountMinorUnits <= 0) {
+            throw new IllegalArgumentException("amountMinorUnits must be greater than zero");
+        }
+        RefundCreateParams params = RefundCreateParams.builder()
+                .setPaymentIntent(paymentIntentId)
+                .setAmount(amountMinorUnits)
+                .build();
+        return Refund.create(params, requestOptions(idempotencyKey));
+    }
+
+    public void validateConfiguration() {
+        requestOptions(null);
     }
 
     private RequestOptions requestOptions(String idempotencyKey) {

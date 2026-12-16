@@ -24,6 +24,7 @@ public class CheckoutReservationService {
             UUID buyerId,
             UUID sellerId,
             BigDecimal amount,
+            BigDecimal commission,
             PaymentTransactionMethod method,
             UUID paymentMethodId,
             String requestHash
@@ -41,7 +42,7 @@ public class CheckoutReservationService {
                 .sellerId(sellerId)
                 .amount(amount)
                 .method(method)
-                .commission(BigDecimal.ZERO)
+                .commission(commission)
                 .status(PaymentTransactionStatus.pending)
                 .paymentMethodId(paymentMethodId)
                 .checkoutRequestHash(requestHash)

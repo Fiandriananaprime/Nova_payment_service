@@ -17,6 +17,7 @@ class StripeWebhookServiceTest {
         StripeWebhookService service = new StripeWebhookService(
                 repository,
                 mock(OrderStatusCallbackService.class),
+                mock(PaymentSettlementService.class),
                 ""
         );
 
@@ -35,6 +36,7 @@ class StripeWebhookServiceTest {
         StripeWebhookService service = new StripeWebhookService(
                 repository,
                 mock(OrderStatusCallbackService.class),
+                mock(PaymentSettlementService.class),
                 "whsec_test_secret"
         );
         String payload = """

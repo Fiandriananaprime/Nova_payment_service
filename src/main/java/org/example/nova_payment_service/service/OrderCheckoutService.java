@@ -3,6 +3,7 @@ package org.example.nova_payment_service.service;
 import com.stripe.exception.StripeException;
 import com.stripe.model.PaymentIntent;
 import lombok.RequiredArgsConstructor;
+import org.example.nova_payment_service.client.PlatformCommissionClient;
 import org.example.nova_payment_service.dto.OrderPaymentResponse;
 import org.example.nova_payment_service.dto.PaymentMethodType;
 import org.example.nova_payment_service.dto.PaymentTransactionMethod;
@@ -42,6 +43,8 @@ public class OrderCheckoutService {
     private final MvolaProviderClient mvolaProvider;
     private final OrangeMoneyProviderClient orangeMoneyProvider;
     private final StripeProvider stripeProvider;
+    private final PlatformCommissionClient commissionClient;
+    private final PaymentSettlementService settlementService;
     private final OrderStatusCallbackService callbackService;
 
     @Value("${payments.providers.mvola.callback-url:}")
@@ -64,6 +67,7 @@ public class OrderCheckoutService {
         String requestHash = requestHash(request);
         Optional<PaymentTransaction> existing = transactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(orderId);
         if (existing.isPresent()) {
+            settlementService.settleCompletedTransaction(existing.get().getId());
             return existingResponse(existing.get(), requestHash);
         }
 
@@ -72,6 +76,10 @@ public class OrderCheckoutService {
                 .orElseThrow(() -> new PaymentMethodNotFound("Payment method not found"));
         validatePaymentMethod(paymentMethod, request);
         validateProviderConfiguration(request.paymentMethod());
+        BigDecimal commission = CommissionCalculator.calculate(
+                request.amount(),
+                commissionClient.getCommissionRate()
+        );
 
         CheckoutReservationService.Reservation reservation;
         try {
@@ -80,6 +88,7 @@ public class OrderCheckoutService {
                     request.buyerId(),
                     request.sellerId(),
                     request.amount(),
+                    commission,
                     request.paymentMethod(),
                     request.paymentMethodId(),
                     requestHash
@@ -105,6 +114,9 @@ public class OrderCheckoutService {
                 result.actionUrl(),
                 result.status() == PaymentTransactionStatus.failed ? "Provider rejected payment initiation" : null
         );
+        if (result.status() == PaymentTransactionStatus.completed) {
+            settlementService.settleCompletedTransaction(transaction.getId());
+        }
         callbackService.deliverPendingStatus(transaction.getId());
 
         PaymentTransaction updated = transactionRepository.findById(transaction.getId())

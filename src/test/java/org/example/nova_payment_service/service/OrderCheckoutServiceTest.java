@@ -4,6 +4,7 @@ import org.example.nova_payment_service.dto.OrderPaymentResponse;
 import org.example.nova_payment_service.dto.PaymentTransactionMethod;
 import org.example.nova_payment_service.dto.PaymentTransactionStatus;
 import org.example.nova_payment_service.entity.PaymentTransaction;
+import org.example.nova_payment_service.client.PlatformCommissionClient;
 import org.example.nova_payment_service.provider.MvolaProviderClient;
 import org.example.nova_payment_service.provider.OrangeMoneyProviderClient;
 import org.example.nova_payment_service.provider.StripeProvider;
@@ -62,11 +63,14 @@ class OrderCheckoutServiceTest {
         MvolaProviderClient mvola = mock(MvolaProviderClient.class);
         OrangeMoneyProviderClient orange = mock(OrangeMoneyProviderClient.class);
         StripeProvider stripe = mock(StripeProvider.class);
+        PlatformCommissionClient commissionClient = mock(PlatformCommissionClient.class);
+        PaymentSettlementService settlementService = mock(PaymentSettlementService.class);
         OrderStatusCallbackService callbacks = mock(OrderStatusCallbackService.class);
         when(transactions.findFirstByOrderIdOrderByCreatedAtDesc(orderId)).thenReturn(Optional.of(transaction));
 
         OrderCheckoutService service = new OrderCheckoutService(
-                paymentMethods, transactions, reservation, mvola, orange, stripe, callbacks);
+                paymentMethods, transactions, reservation, mvola, orange, stripe,
+                commissionClient, settlementService, callbacks);
 
         OrderPaymentResponse response = service.initiate(orderId, request);
 

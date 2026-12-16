@@ -82,6 +82,9 @@ public class PaymentTransaction {
     @Column(name = "order_callback_delivered_status", columnDefinition = "transaction_status")
     private PaymentTransactionStatus orderCallbackDeliveredStatus;
 
+    @Column(name = "seller_balance_settled_at")
+    private Instant sellerBalanceSettledAt;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 

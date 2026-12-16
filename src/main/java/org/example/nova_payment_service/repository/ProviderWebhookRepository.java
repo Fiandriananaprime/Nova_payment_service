@@ -5,15 +5,32 @@ import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import jakarta.persistence.LockModeType;
 
 public interface ProviderWebhookRepository extends JpaRepository<PaymentTransaction, UUID> {
 
     Optional<PaymentTransaction> findFirstByOrderIdOrderByCreatedAtDesc(UUID orderId);
+
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("SELECT transaction FROM PaymentTransaction transaction WHERE transaction.id = :id")
+    Optional<PaymentTransaction> findByIdForUpdate(@Param("id") UUID id);
+
+    @Query(value = """
+            SELECT id
+            FROM transactions
+            WHERE status = 'completed'
+              AND seller_balance_settled_at IS NULL
+              AND checkout_request_hash IS NOT NULL
+            ORDER BY updated_at
+            LIMIT 100
+            """, nativeQuery = true)
+    List<UUID> findCompletedTransactionsPendingSellerSettlement();
 
     @Query(value = """
             SELECT id

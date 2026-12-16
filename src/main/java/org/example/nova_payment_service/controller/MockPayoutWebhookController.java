@@ -2,6 +2,7 @@ package org.example.nova_payment_service.controller;
 
 import lombok.RequiredArgsConstructor;
 import org.example.nova_payment_service.service.PayoutService;
+import org.example.nova_payment_service.service.RefundService;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +18,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class MockPayoutWebhookController {
     private final PayoutService payoutService;
+    private final RefundService refundService;
 
     @Value("${mobile-provider.api-key:}")
     private String expectedApiKey;
@@ -39,13 +41,23 @@ public class MockPayoutWebhookController {
             return ResponseEntity.badRequest().build();
         }
 
-        payoutService.handleMockPayoutCallback(
+        boolean refundCallback = refundService.handleMockPayoutCallback(
                 callback.payoutId(),
                 callback.provider(),
                 callback.status(),
                 callback.amount(),
-                callback.failureReason()
+                callback.failureReason(),
+                callback.reference()
         );
+        if (!refundCallback) {
+            payoutService.handleMockPayoutCallback(
+                    callback.payoutId(),
+                    callback.provider(),
+                    callback.status(),
+                    callback.amount(),
+                    callback.failureReason()
+            );
+        }
         return ResponseEntity.noContent().build();
     }
 

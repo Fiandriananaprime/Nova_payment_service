@@ -2,6 +2,7 @@ package org.example.nova_payment_service.service;
 
 import lombok.RequiredArgsConstructor;
 import org.example.nova_payment_service.dto.AdminPaymentTransactionResponse;
+import org.example.nova_payment_service.dto.AdminRefundResponse;
 import org.example.nova_payment_service.dto.PaymentTransactionStatus;
 import org.example.nova_payment_service.entity.PaymentTransaction;
 import org.example.nova_payment_service.repository.PaymentTransactionRepository;
@@ -21,6 +22,7 @@ import java.util.UUID;
 @RequiredArgsConstructor
 public class AdminPaymentService {
     private final PaymentTransactionRepository repository;
+    private final RefundService refundService;
 
     @Transactional(readOnly = true)
     public Page<AdminPaymentTransactionResponse> listTransactions(String role, int page, int limit) {
@@ -36,6 +38,11 @@ public class AdminPaymentService {
         return repository.findById(id)
                 .map(this::toResponse)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Payment transaction not found"));
+    }
+
+    public AdminRefundResponse refund(String role, UUID transactionId, String idempotencyKey, String reason) {
+        requireAdmin(role);
+        return refundService.requestFullRefund(transactionId, idempotencyKey, reason);
     }
 
     @Transactional(readOnly = true)

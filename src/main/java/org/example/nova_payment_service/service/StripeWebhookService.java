@@ -20,15 +20,18 @@ import java.util.Optional;
 public class StripeWebhookService {
     private final ProviderWebhookRepository repository;
     private final OrderStatusCallbackService callbackService;
+    private final PaymentSettlementService settlementService;
     private final String webhookSecret;
 
     public StripeWebhookService(
             ProviderWebhookRepository repository,
             OrderStatusCallbackService callbackService,
+            PaymentSettlementService settlementService,
             @Value("${payments.webhooks.stripe-secret:}") String webhookSecret
     ) {
         this.repository = repository;
         this.callbackService = callbackService;
+        this.settlementService = settlementService;
         this.webhookSecret = webhookSecret == null ? "" : webhookSecret;
     }
 
@@ -77,6 +80,7 @@ public class StripeWebhookService {
                         "Stripe payment transaction not found."
                 ));
         if (updated == 1 || targetStatus.equals(state.getStatus())) {
+            if ("completed".equals(state.getStatus())) settlementService.settleCompletedTransaction(state.getId());
             callbackService.deliverPendingStatus(state.getId());
             return new ProviderWebhookResponse(state.getStatus(), updated == 0);
         }
