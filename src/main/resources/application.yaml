@@ -44,6 +44,10 @@
   internal:
     service-token: ${INTERNAL_SERVICE_TOKEN:}
 
+  store:
+    service:
+      url: ${STORE_SERVICE_URL:}
+
   payments:
     order-callback:
       base-url: ${ORDER_SERVICE_BASE_URL:}

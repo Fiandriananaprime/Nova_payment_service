@@ -1,5 +1,6 @@
 package org.example.nova_payment_service.controller;
 
+import org.example.nova_payment_service.client.SellerStoreClient;
 import org.example.nova_payment_service.dto.AdminRefundRequest;
 import org.example.nova_payment_service.dto.AdminRefundResponse;
 import org.example.nova_payment_service.dto.OrderPaymentResponse;
@@ -72,6 +73,24 @@ class PaymentControllersTest {
         verify(payoutService).listPayoutsBySellerId(userId, PageRequest.of(1, 10));
         payouts.requestPayout(userId, id, null);
         verify(payoutService).requestPayout(userId, id, null);
+    }
+
+    @Test
+    void payoutControllersResolveTheCanonicalStoreIdFromTheSellerUser() {
+        SellerStoreClient sellerStoreClient = mock(SellerStoreClient.class);
+        when(sellerStoreClient.resolveStoreId(userId)).thenReturn(id);
+
+        PayoutMethodService payoutMethodService = mock(PayoutMethodService.class);
+        PayoutMethodController payoutMethods = new PayoutMethodController(payoutMethodService, sellerStoreClient);
+        payoutMethods.findAll(userId);
+        verify(payoutMethodService).findPayoutMethodBySellerId(id);
+        payoutMethods.delete(id, userId);
+        verify(payoutMethodService).deletePayoutMethod(id, id);
+
+        PayoutService payoutService = mock(PayoutService.class);
+        PayoutController payouts = new PayoutController(payoutService, sellerStoreClient);
+        payouts.getPayoutsHistory(userId, 0, 20);
+        verify(payoutService).listPayoutsBySellerId(id, PageRequest.of(0, 20));
     }
 
     @Test

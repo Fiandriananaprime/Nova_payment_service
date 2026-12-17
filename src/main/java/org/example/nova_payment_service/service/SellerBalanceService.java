@@ -95,7 +95,7 @@ public class SellerBalanceService {
             throw new BalanceException("Amount must be positive");
         }
 
-        SellerBalance sb = repository.findBySellerId(sellerId)
+        SellerBalance sb = repository.findBySellerIdForUpdate(sellerId)
                 .orElseThrow(() -> new BalanceNotFound("User " + sellerId + " not found"));
 
         if (sb.getAvailableAmount().compareTo(amount) < 0) {
@@ -110,7 +110,10 @@ public class SellerBalanceService {
 
     @Transactional
     public SellerBalance confirmPayout(UUID sellerId, UUID payoutId, BigDecimal amount) {
-        SellerBalance sb = repository.findBySellerId(sellerId)
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BalanceException("Amount must be positive");
+        }
+        SellerBalance sb = repository.findBySellerIdForUpdate(sellerId)
                 .orElseThrow(() -> new BalanceNotFound("User " + sellerId + " not found"));
 
         if (sb.getReservedAmount().compareTo(amount) < 0) {
@@ -132,7 +135,10 @@ public class SellerBalanceService {
 
     @Transactional
     public SellerBalance releasePayout(UUID sellerId, UUID payoutId, BigDecimal amount) {
-        SellerBalance sb = repository.findBySellerId(sellerId)
+        if (amount == null || amount.compareTo(BigDecimal.ZERO) <= 0) {
+            throw new BalanceException("Amount must be positive");
+        }
+        SellerBalance sb = repository.findBySellerIdForUpdate(sellerId)
                 .orElseThrow(() -> new BalanceNotFound("User " + sellerId + " not found"));
 
         if (sb.getReservedAmount().compareTo(amount) < 0) {
