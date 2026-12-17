@@ -66,9 +66,25 @@ public class OrderCheckoutService {
         callbackService.validateConfiguration();
         String requestHash = requestHash(request);
         Optional<PaymentTransaction> existing = transactionRepository.findFirstByOrderIdOrderByCreatedAtDesc(orderId);
+        boolean retryProviderInitiation = false;
         if (existing.isPresent()) {
-            settlementService.settleCompletedTransaction(existing.get().getId());
-            return existingResponse(existing.get(), requestHash);
+            PaymentTransaction current = existing.get();
+            if (current.getCheckoutRequestHash() == null
+                    || !current.getCheckoutRequestHash().trim().equals(requestHash)) {
+                throw new ResponseStatusException(HttpStatus.CONFLICT, "Order already has a different payment transaction");
+            }
+            settlementService.settleCompletedTransaction(current.getId());
+            boolean providerRejectedInitiation =
+                    current.getStatus() == PaymentTransactionStatus.failed
+                            && "Provider rejected payment initiation".equals(current.getFailureReason());
+            retryProviderInitiation = current.getProviderReference() == null
+                    && current.getProviderActionUrl() == null
+                    && ((current.getStatus() == PaymentTransactionStatus.pending
+                            && current.getFailureReason() != null)
+                        || providerRejectedInitiation);
+            if (!retryProviderInitiation) {
+                return existingResponse(current, requestHash);
+            }
         }
 
         PaymentMethod paymentMethod = paymentMethodRepository
@@ -81,31 +97,49 @@ public class OrderCheckoutService {
                 commissionClient.getCommissionRate()
         );
 
-        CheckoutReservationService.Reservation reservation;
+        PaymentTransaction transaction;
+        if (existing.isPresent()) {
+            transaction = existing.get();
+        } else {
+            CheckoutReservationService.Reservation reservation;
+            try {
+                reservation = reservationService.reserve(
+                        orderId,
+                        request.buyerId(),
+                        request.sellerId(),
+                        request.amount(),
+                        commission,
+                        request.paymentMethod(),
+                        request.paymentMethodId(),
+                        requestHash
+                );
+            } catch (DataIntegrityViolationException exception) {
+                PaymentTransaction concurrent = transactionRepository
+                        .findFirstByOrderIdOrderByCreatedAtDesc(orderId)
+                        .orElseThrow(() -> exception);
+                return existingResponse(concurrent, requestHash);
+            }
+
+            transaction = reservation.transaction();
+            if (!reservation.created()) {
+                return existingResponse(transaction, requestHash);
+            }
+        }
+
+        ProviderInitiation result;
         try {
-            reservation = reservationService.reserve(
-                    orderId,
-                    request.buyerId(),
-                    request.sellerId(),
-                    request.amount(),
-                    commission,
-                    request.paymentMethod(),
-                    request.paymentMethodId(),
-                    requestHash
+            result = initiateWithProvider(orderId, transaction, paymentMethod, request, retryProviderInitiation);
+        } catch (StripeException | RuntimeException exception) {
+            transactionRepository.recordCheckoutProviderResult(
+                    transaction.getId(),
+                    PaymentTransactionStatus.pending.name(),
+                    null,
+                    null,
+                    null,
+                    "Provider initiation failed; retry required"
             );
-        } catch (DataIntegrityViolationException exception) {
-            PaymentTransaction concurrent = transactionRepository
-                    .findFirstByOrderIdOrderByCreatedAtDesc(orderId)
-                    .orElseThrow(() -> exception);
-            return existingResponse(concurrent, requestHash);
+            throw exception;
         }
-
-        PaymentTransaction transaction = reservation.transaction();
-        if (!reservation.created()) {
-            return existingResponse(transaction, requestHash);
-        }
-
-        ProviderInitiation result = initiateWithProvider(orderId, transaction, paymentMethod, request);
         transactionRepository.recordCheckoutProviderResult(
                 transaction.getId(),
                 result.status().name(),
@@ -128,12 +162,13 @@ public class OrderCheckoutService {
             UUID orderId,
             PaymentTransaction transaction,
             PaymentMethod paymentMethod,
-            OrderPaymentRequest request
+            OrderPaymentRequest request,
+            boolean providerRetry
     ) throws StripeException {
         return switch (request.paymentMethod()) {
             case mvola -> initiateMvola(orderId, transaction, paymentMethod);
             case orange_money -> initiateOrange(orderId, transaction);
-            case card -> initiateStripe(transaction, paymentMethod, request);
+            case card -> initiateStripe(transaction, paymentMethod, request, providerRetry);
             case cod -> throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cash on delivery is not supported for online checkout");
         };
     }
@@ -191,15 +226,19 @@ public class OrderCheckoutService {
     private ProviderInitiation initiateStripe(
             PaymentTransaction transaction,
             PaymentMethod paymentMethod,
-            OrderPaymentRequest request
+            OrderPaymentRequest request,
+            boolean providerRetry
     ) throws StripeException {
         long amount = transaction.getAmount().setScale(0, RoundingMode.UNNECESSARY).longValueExact();
+        String providerIdempotencyKey = providerRetry
+                ? request.idempotencyKey() + ":" + transaction.getId() + ":" + UUID.randomUUID()
+                : request.idempotencyKey();
         PaymentIntent paymentIntent = stripeProvider.createPaymentIntent(
                 amount,
                 "mga",
                 paymentMethod.getProviderPaymentMethodId(),
                 "NovaMarket order " + transaction.getOrderId(),
-                request.idempotencyKey()
+                providerIdempotencyKey
         );
         PaymentTransactionStatus status = stripeStatus(paymentIntent.getStatus());
         return new ProviderInitiation(
